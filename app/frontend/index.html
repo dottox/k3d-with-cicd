@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Version Display</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      font-family: Arial, sans-serif;
+      transition: background-color 1.0s ease;
+    }
+    #version-text {
+      font-size: 3rem;
+      font-weight: bold;
+      color: #333;
+      background-color: rgba(255, 255, 255, 0.8);
+      padding: 20px;
+      border-radius: 10px;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="version-text">Loading version...</div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      fetch('/api/specs')
+        .then(response => {
+          if (!response.ok) {
+            throw new Error(`HTTP error, Status: ${response.status}`);
+          }
+          return response.json();
+        })
+        .then(data => {
+          if (data.color) {
+            document.body.style.backgroundColor = data.color;
+          }
+
+          const versionElement = document.getElementById('version-text');
+          if (data.version) {
+            versionElement.textContent = `Version is ${data.version}!`;
+          } else {
+            versionElement.textContent = 'Version info not found!';
+          }
+        })
+        .catch(error => {
+          console.error('Error fetching specs:', error);
+          document.getElementById('version-text').textContent = 'Error connecting to backend!';
+          document.body.style.backgroundColor = '#f8d7da';
+        });
+    });
+  </script>
+</body>
+</html>

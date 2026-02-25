@@ -1,0 +1,19 @@
+gitlab-runner:
+  gitlabUrl: https://gitlab.netlabs.com.uy/
+
+  rbac:
+    create: true
+
+  certsSecretName: gitlab-mtls-certs
+
+  runners:
+    secret: gitlab-runner-secret
+    
+    config: |
+      [[runners]]
+        [runners.kubernetes]
+          namespace = "gitlab-runner"
+          image = "alpine:latest"
+          
+        tls-cert-file = "/home/gitlab-runner/.gitlab-runner/certs/client.crt"
+        tls-key-file = "/home/gitlab-runner/.gitlab-runner/certs/client.key"

@@ -1,0 +1,26 @@
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: argocd
+  namespace: kube-system
+spec:
+  chart: argo-cd
+  repo: https://argoproj.github.io/argo-helm
+  targetNamespace: argocd
+  version: 9.4.3
+  valuesContent: |-
+    server:
+      service:
+        type: NodePort
+        nodePortHttp: 30080
+      ingress:
+        enabled: false
+      extraArgs:
+        - --insecure
+
+
+    configs:
+      tls:
+        certificates:
+          gitlab.com: |
+            ... # Your TLS certificate for gitlab.com here. Only if you have a private instance.

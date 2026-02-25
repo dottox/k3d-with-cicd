@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: web-app
+  namespace: argocd
+spec:
+  project: default
+  
+  source:
+    repoURL: https://gitlab.netlabs.com.uy/isuarez/sprint-6.git
+    targetRevision: HEAD
+    path: argo/manifests/web-app
+  
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: project
+  
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

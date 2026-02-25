@@ -1,0 +1,1 @@
+FROM golangci/golangci-lint:latest-alpine

@@ -1,0 +1,42 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: cicd
+servers: 1
+agents: 1
+image: rancher/k3s:v1.35.0-k3s3
+
+ports:
+  - port: 80:80
+    nodeFilters:
+      - loadbalancer
+  - port: 443:443
+    nodeFilters:
+      - loadbalancer
+  - port: 9000:30080
+    nodeFilters:
+      - server:0
+
+registries:
+  create:
+    name: "registry"
+    host: "0.0.0.0"
+    hostPort: "5000"
+
+  config: |
+    mirrors:
+      "registry:5000":
+        endpoint:
+          - "http://registry:5000"
+
+volumes:
+  - volume: ${PWD}/k3d/manifests:/var/lib/rancher/k3s/server/manifests/custom:ro
+
+
+options:
+  k3d:
+    wait: true
+    timeout: "300s"
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: true

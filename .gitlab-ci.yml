@@ -1,0 +1,182 @@
+stages:
+  - lint
+  - test
+  - build
+  - manifests-update
+
+# ------------ GLOBAL VARIABLES ------------
+variables:
+  K3D_REGISTRY: "registry:5000" 
+  # set log level: info, debug, warn, error, fatal, panic
+  KANIKO_LOG_LEVEL: "info"
+  # enable caching
+  # TODO: set cache repository
+  KANIKO_CACHE_ARGS: "--cache=true --cache-copy-layers=true --cache-ttl=24h"
+
+  WEB_APP_DIR: "argo/manifests/web-app"
+
+# ------------ RULES ------------
+.frontend-rules:
+  rules:
+    - changes:
+      - app/frontend/**/*
+
+.backend-rules:
+  rules:
+    - changes:
+      - app/backend/**/*
+
+.docker-rules:
+  rules:
+    - changes:
+      - 'app/**/Dockerfile'
+  
+
+# ------------ LINTING ------------
+lint-dockerfiles:
+  stage: lint
+  image: 
+    name: ${K3D_REGISTRY}/docker-linter:latest
+  extends: .docker-rules
+  script:
+    - echo "Linting Dockerfiles..."
+    - hadolint app/frontend/Dockerfile
+    - hadolint app/backend/Dockerfile
+
+lint-frontend:
+  stage: lint
+  image: 
+    name: ${K3D_REGISTRY}/frontend-linter:latest
+  extends: .frontend-rules
+  script:
+    - echo "Running frontend linters..."
+    # Run htmlhint
+    - htmlhint 'app/frontend/**/*.html'
+    # Run eslint
+    - eslint --config /opt/linter/.eslintrc.json --ext .html 'app/frontend/'
+
+lint-backend:
+  stage: lint
+  image: 
+    name: ${K3D_REGISTRY}/backend-linter:latest
+  extends: .backend-rules
+  script:
+    - echo "Running backend linters..."
+    - cd app/backend
+    - golangci-lint run ./...
+
+# ------------ UNIT TESTING ------------
+unit-test-backend:
+  stage: test
+  image: 
+    name: ${K3D_REGISTRY}/golang:latest
+  extends: .backend-rules
+  needs: 
+    - job: lint-backend
+  script:
+    - echo "Running backend unit tests..."
+    - cd app/backend
+    - go test -v ./...
+
+
+# ------------ BUILDING ------------
+.build_template:
+  stage: build
+  image:
+    # debug image includes a shell
+    name: ${K3D_REGISTRY}/kaniko-executor:debug
+    entrypoint: [""]
+  interruptible: true # allows cancelling the job if a new pipeline starts
+  script:
+    - echo "Building ${IMAGE_NAME}..."
+    - mkdir -p /kaniko/.docker
+    #- echo "{\"auths\":{\"${K3D_REGISTRY}\":{\"auth\":\"$(echo -n ${REGISTRY_USER}:${REGISTRY_PASSWORD} | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json    
+    - >-
+      /kaniko/executor
+      --context "${CI_PROJECT_DIR}/${CONTEXT_DIR}"
+      --dockerfile "${CI_PROJECT_DIR}/${CONTEXT_DIR}/Dockerfile"
+      --destination "${K3D_REGISTRY}/${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}"
+      --destination "${K3D_REGISTRY}/${IMAGE_NAME}:latest"
+      ${KANIKO_CACHE_ARGS}
+      --insecure --skip-tls-verify --insecure-pull 
+      --verbosity ${KANIKO_LOG_LEVEL}
+      --cleanup
+    - echo "Build completed for ${IMAGE_NAME}"
+    - echo "${IMAGE_NAME}_TAG=${CI_COMMIT_SHORT_SHA}" >> ${IMAGE_NAME}.env
+  tags:
+    - local
+
+# build using template
+build-backend:
+  extends: 
+    - .build_template
+    - .backend-rules
+  needs: 
+    - job: lint-backend
+  variables:
+    IMAGE_NAME: "backend"
+    CONTEXT_DIR: "app/backend"
+  # send the built image tag to the next job via artifacts
+  artifacts:
+    reports:
+      dotenv: backend.env
+
+build-frontend:
+  extends: 
+    - .build_template
+    - .frontend-rules
+  needs:  
+    - job: lint-frontend
+  variables:
+    IMAGE_NAME: "frontend"
+    CONTEXT_DIR: "app/frontend"
+  artifacts:
+    reports:
+      dotenv: frontend.env
+
+# ------------ MANIFESTS UPDATE ------------
+update-yamls:
+  stage: manifests-update
+  image: 
+    name: ${K3D_REGISTRY}/gitlab-runner-helper:latest
+  script:
+    # $backend and $frontend variables are set from the build jobs artifacts
+    - echo "Updating Helm values.yaml with new image tags..."
+    - |
+      if [[ ! -z ${backend_TAG} ]]; then
+        yq -i '.backend.image.tag = "env(backend_TAG)"' ${WEB_APP_DIR}/values.yaml;
+      else 
+        echo "No backend image tag found, skipping backend update.";
+      fi
+    - |
+      if [[ ! -z ${frontend_TAG} ]]; then
+        yq -i '.frontend.image.tag = "env(frontend_TAG)"' ${WEB_APP_DIR}/values.yaml;
+      else 
+        echo "No frontend image tag found, skipping frontend update.";
+      fi
+    # check if values.yaml was updated and commit changes
+    # incrementing the version in Chart.yaml
+    - |
+      if [[ $(git status --porcelain ${WEB_APP_DIR}/values.yaml) ]]; then
+        echo "Changes detected in values.yaml, committing updates..."
+
+        # increment version in Chart.yaml
+        current_version=$(yq e '.version' ${WEB_APP_DIR}/Chart.yaml)
+        new_version=$(echo $current_version | awk -F. -v OFS=. '{$NF++; print}')
+        yq -i ".version = \"$new_version\"" ${WEB_APP_DIR}/Chart.yaml
+
+        # equal appVersion in Chart.yaml to appVersion in values.yaml
+        app_version=$(yq e '.appVersion' ${WEB_APP_DIR}/values.yaml)
+        yq -i ".appVersion = \"$app_version\"" ${WEB_APP_DIR}/Chart.yaml
+
+        git config user.name "CI Bot"
+        git config user.email "ci-bot@gmail.com"
+        git config --global http.sslCAInfo "${GITLAB_CA_CERT}"
+        git remote set-url origin "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
+
+        git add ${WEB_APP_DIR}/values.yaml ${WEB_APP_DIR}/Chart.yaml
+        git commit -m "auto-chore: Update image tags in values.yaml [skip ci]"
+        git push origin HEAD:${CI_COMMIT_REF_NAME}
+      else
+        echo "No changes detected in values.yaml, skipping commit.";
+      fi
